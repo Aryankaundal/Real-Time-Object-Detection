@@ -1,0 +1,13 @@
+venv/
+dataset/
+annotations/
+runs/
+my_photos/
+my_labels/
+selection.json
+data.yaml
+*.pt
+!best.pt
+*.mp4
+webcam_*.jpg
+__pycache__/
