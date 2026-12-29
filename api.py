@@ -5,14 +5,16 @@ from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
-
 import cv2
 import numpy as np
 import torch
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from ultralytics import YOLO
+import shutil
+import tempfile
 
 MODEL_PATH = Path(__file__).parent / "best.pt"
+MAX_VIDEO_BYTES = 100 * 1024 * 1024
 MAX_BYTES = 10 * 1024 * 1024  # 10 MB upload limit
 DEVICE = 0 if torch.cuda.is_available() else "cpu"
 
@@ -68,6 +70,55 @@ def detect(
         "total": len(detections),
         "counts": Counter(d["class_name"] for d in detections),
         "detections": detections,
+    }
+
+@app.post("/detect-video")
+def detect_video(file: UploadFile = File(...)):
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".mp4", ".avi", ".mov", ".mkv"}:
+        raise HTTPException(400, "Upload an mp4, avi, mov or mkv file")
+    if file.size and file.size > MAX_VIDEO_BYTES:
+        raise HTTPException(413, "Video is larger than 100 MB")
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / f"input{suffix}"
+        with path.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
+
+        cap = cv2.VideoCapture(str(path))
+        tracker = YOLO(str(MODEL_PATH))  # fresh IDs for each video
+        counter = LineCounter()
+        unique_ids = {}
+        frames = 0
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                frames += 1
+                with model_lock:
+                    result = tracker.track(frame, persist=True, conf=0.35,
+                                           device=DEVICE, verbose=False)[0]
+                line_x = frame.shape[1] // 2
+                for box in result.boxes:
+                    if box.id is None:
+                        continue
+                    name = tracker.names[int(box.cls)]
+                    track_id = int(box.id)
+                    unique_ids.setdefault(name, set()).add(track_id)
+                    if name == "person":
+                        counter.update(track_id, float(box.xywh[0][0]), line_x)
+        finally:
+            cap.release()
+
+    if frames == 0:
+        raise HTTPException(400, "Could not read any frames from the video")
+
+    return {
+        "frames": frames,
+        "unique_ids": {name: len(ids) for name, ids in unique_ids.items()},
+        "left_to_right": counter.left_to_right,
+        "right_to_left": counter.right_to_left,
     }
 
 class LineCounter:
