@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Object detection and tracking</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,300;6..72,400&family=Figtree:wght@400;500&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --sage: #c3cac2;
+            --mist: #dde2dc;
+            --ink: #27322b;
+            --soft: #4b584f;
+            --glass: rgba(255, 255, 255, .42);
+            --edge: rgba(39, 50, 43, .14);
+            color-scheme: light
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        html {
+            scroll-behavior: smooth
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: linear-gradient(170deg, var(--sage), var(--mist));
+            color: var(--ink);
+            font: 16px/1.6 Figtree, system-ui, sans-serif
+        }
+
+        /* soft window shadows */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: -20%;
+            z-index: -1;
+            pointer-events: none;
+            filter: blur(38px);
+            background: repeating-linear-gradient(118deg, transparent 0 9%, rgba(52, 66, 55, .13) 13%, transparent 19% 27%);
+            animation: drift 18s ease-in-out infinite alternate
+        }
+
+        @keyframes drift {
+            to {
+                transform: translate(3%, 1.5%)
+            }
+        }
+
+        @media (prefers-reduced-motion:reduce) {
+            body::before {
+                animation: none
+            }
+
+            html {
+                scroll-behavior: auto
+            }
+        }
+
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: flex-end;
+            align-items: center;
+            padding: 12px 20px 0
+        }
+
+        .brand {
+            font: 400 1.35rem Newsreader, Georgia, serif
+        }
+
+        nav {
+            display: flex;
+            gap: 4px;
+            padding: 5px;
+            border-radius: 14px;
+            background: var(--glass);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--edge)
+        }
+
+        button {
+            font: 500 .95rem Figtree, system-ui, sans-serif;
+            cursor: pointer;
+            border: 0;
+            border-radius: 10px;
+            padding: 9px 18px;
+            background: var(--ink);
+            color: #f1f4ef
+        }
+
+        button:disabled {
+            opacity: .45;
+            cursor: wait
+        }
+
+        button:focus-visible,
+        input:focus-visible {
+            outline: 2px solid var(--ink);
+            outline-offset: 2px
+        }
+
+        nav button {
+            background: none;
+            color: var(--soft)
+        }
+
+        nav button[aria-selected="true"] {
+            background: var(--ink);
+            color: #f1f4ef
+        }
+
+        .hero {
+            text-align: center;
+            padding: 2vh 20px 2.5vh
+        }
+
+        h1 {
+            font: 300 clamp(1.9rem, 6vh, 3.2rem)/1.1 Newsreader, Georgia, serif;
+            letter-spacing: -.02em;
+            margin: 0 auto;
+            max-width: 18em;
+            text-wrap: balance
+        }
+
+        .hero p {
+            color: var(--soft);
+            margin: 6px 0 0
+        }
+
+        main {
+            width: min(760px, 100% - 32px);
+            margin: 0 auto 16px;
+            padding: 18px 20px;
+            background: var(--glass);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--edge);
+            border-radius: 24px;
+            scroll-margin-top: 80px
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 14px
+        }
+
+        input::file-selector-button {
+            font: inherit;
+            cursor: pointer;
+            margin-right: 12px;
+            padding: 8px 16px;
+            border-radius: 10px;
+            border: 1px solid var(--edge);
+            background: var(--mist);
+            color: var(--ink)
+        }
+
+        canvas {
+            display: block;
+            max-width: 100%;
+            max-height: 50vh;
+            margin: 0 auto;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, .35)
+        }
+
+        #status {
+            min-height: 1.6em;
+            margin: 10px 0 6px;
+            text-align: center;
+            color: var(--soft)
+        }
+
+        #results {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center
+        }
+
+        #results li {
+            padding: 7px 14px;
+            border-radius: 999px;
+            background: var(--mist);
+            border: 1px solid var(--edge)
+        }
+
+        [hidden] {
+            display: none !important
+        }
+
+        /* share the spare height evenly, at every window size */
+        body {
+            display: flex;
+            flex-direction: column
+        }
+
+        header {
+            position: static
+        }
+
+        .hero {
+            margin-top: auto;
+            padding-top: 0;
+            padding-bottom: 0
+        }
+
+        main {
+            margin-top: auto;
+            margin-bottom: auto;
+            padding-top: 28px;
+            padding-bottom: 24px
+        }
+
+        .controls {
+            margin-bottom: 26px
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <nav role="tablist">
+            <button role="tab" data-tab="image" aria-selected="true">Image</button>
+            <button role="tab" data-tab="video" aria-selected="false">Video</button>
+            <button role="tab" data-tab="live" aria-selected="false">Live camera</button>
+        </nav>
+    </header>
+
+    <section class="hero">
+        <h1>Object detection and tracking</h1>
+    </section>
+
+    <main id="workspace">
+        <div class="controls" id="image">
+            <input type="file" id="imageFile" accept="image/*">
+            <button id="imageBtn">Detect objects</button>
+        </div>
+        <div class="controls" id="video" hidden>
+            <input type="file" id="videoFile" accept=".mp4,.avi,.mov,.mkv">
+            <button id="videoBtn">Analyse video</button>
+        </div>
+        <div class="controls" id="live" hidden>
+            <button id="startBtn">Start camera</button>
+            <button id="stopBtn">Stop camera</button>
+        </div>
+
+        <canvas id="view" width="640" height="360"></canvas>
+        <p id="status" role="status"></p>
+        <ul id="results"></ul>
+    </main>
+
+    <script>
+        const API = "http://127.0.0.1:8000";
+        const $ = id => document.getElementById(id);
+        const view = $("view"), ctx = view.getContext("2d");
+        let socket = null, stream = null, player = null, run = 0;
+
+        const say = text => $("status").textContent = text;
+        function show(lines) {
+            $("results").replaceChildren(...lines.map(text => {
+                const li = document.createElement("li");
+                li.textContent = text;
+                return li;
+            }));
+        }
+
+        function drawBox(x1, y1, x2, y2, label) {
+            const size = Math.max(14, view.width / 50);
+            ctx.lineWidth = Math.max(2, view.width / 400);
+            ctx.strokeStyle = "#00e0b8";
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+            ctx.font = `${size}px sans-serif`;
+            const top = Math.max(y1 - size - 6, 0);
+            ctx.fillStyle = "#00e0b8";
+            ctx.fillRect(x1, top, ctx.measureText(label).width + 8, size + 6);
+            ctx.fillStyle = "#06231f";
+            ctx.fillText(label, x1 + 4, top + size);
+        }
+
+        async function upload(path, file) {
+            const form = new FormData();
+            form.append("file", file);
+            let res;
+            try {
+                res = await fetch(API + path, { method: "POST", body: form });
+            } catch {
+                throw new Error("Cannot reach the API. Check that the server is running.");
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Request failed (${res.status})`);
+            return data;
+        }
+
+        async function withButton(button, task) {
+            button.disabled = true;
+            show([]);
+            try { await task(); } catch (err) { say(err.message); }
+            button.disabled = false;
+        }
+
+        $("imageBtn").onclick = () => withButton($("imageBtn"), async () => {
+            const file = $("imageFile").files[0];
+            if (!file) return say("Choose an image first.");
+            // Show the picture straight away, then add the boxes
+            const img = await createImageBitmap(file);
+            view.width = img.width;
+            view.height = img.height;
+            ctx.drawImage(img, 0, 0);
+            say("Detecting…");
+            const data = await upload("/detect", file);
+            for (const d of data.detections) {
+                const b = d.box;
+                drawBox(b.x1, b.y1, b.x2, b.y2, `${d.class_name} ${Math.round(d.confidence * 100)}%`);
+            }
+            say(`${data.total} objects found.`);
+            show(Object.entries(data.counts).map(([name, n]) => `${name}: ${n}`));
+        });
+
+        function stopCamera() {
+            run++;
+            if (socket) socket.close();
+            if (stream) stream.getTracks().forEach(t => t.stop());
+            if (player) {
+                player.pause();
+                if (player.src) URL.revokeObjectURL(player.src);
+            }
+            socket = stream = player = null;
+            $("videoBtn").disabled = false;
+            $("startBtn").disabled = false;
+        }
+
+        // Tracks the webcam, or a video file if one is given
+        async function startTracking(file) {
+            stopCamera();
+            const id = run;
+            const button = $(file ? "videoBtn" : "startBtn");
+            button.disabled = true;
+            say(file ? "Loading video…" : "Starting camera…");
+            const ids = {};
+            try {
+                const video = document.createElement("video");
+                video.muted = true;
+                if (file) {
+                    video.src = URL.createObjectURL(file);
+                } else {
+                    const media = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+                    if (id !== run) return media.getTracks().forEach(t => t.stop());
+                    stream = media;
+                    video.srcObject = media;
+                }
+                player = video;
+                await video.play();
+                if (id !== run) return;
+
+                const frame = document.createElement("canvas");
+                frame.width = video.videoWidth;
+                frame.height = video.videoHeight;
+                const ws = socket = new WebSocket(API.replace("http", "ws") + "/ws/track");
+
+                // Send one frame, wait for the reply, then send the next
+                const send = () => {
+                    frame.getContext("2d").drawImage(video, 0, 0);
+                    frame.toBlob(blob => {
+                        if (id === run && ws.readyState === WebSocket.OPEN) ws.send(blob);
+                    }, "image/jpeg", 0.8);
+                };
+                ws.onopen = () => { say(file ? "Detecting while the video plays…" : "Live."); send(); };
+                ws.onmessage = event => {
+                    if (id !== run) return;
+                    const data = JSON.parse(event.data);
+                    view.width = frame.width;
+                    view.height = frame.height;
+                    ctx.drawImage(frame, 0, 0);
+                    for (const d of data.detections || []) {
+                        drawBox(...d.box, `${d.class_name} id ${d.track_id ?? "-"}`);
+                        if (d.track_id !== null) (ids[d.class_name] ??= new Set()).add(d.track_id);
+                    }
+                    if (data.line_x !== undefined) {
+                        ctx.strokeStyle = "#ffd23f";
+                        ctx.beginPath();
+                        ctx.moveTo(data.line_x, 0);
+                        ctx.lineTo(data.line_x, view.height);
+                        ctx.stroke();
+                        show([
+                            `Crossed left to right: ${data.left_to_right}`,
+                            `Crossed right to left: ${data.right_to_left}`,
+                            ...Object.entries(ids).map(([name, set]) => `${name}: ${set.size} tracking IDs`)
+                        ]);
+                    }
+                    if (video.ended) {
+                        stopCamera();
+                        say("Video finished.");
+                    } else {
+                        send();
+                    }
+                };
+                ws.onclose = () => {
+                    if (id !== run) return;
+                    stopCamera();
+                    say("Connection closed. Check that the server is running, then try again.");
+                };
+            } catch (err) {
+                if (id !== run) return;
+                stopCamera();
+                say(`Could not ${file ? "play the video" : "start the camera"}: ${err.message}`);
+            }
+        }
+
+        $("startBtn").onclick = () => { show([]); startTracking(); };
+        $("imageFile").onchange = () => $("imageBtn").click();
+        $("videoBtn").onclick = () => {
+            const file = $("videoFile").files[0];
+            if (!file) return say("Choose a video first.");
+            show([]);
+            startTracking(file);
+        };
+        $("stopBtn").onclick = () => { stopCamera(); say("Camera stopped."); };
+
+        for (const tab of document.querySelectorAll("[data-tab]")) {
+            tab.onclick = () => {
+                stopCamera();
+                for (const other of document.querySelectorAll("[data-tab]")) {
+                    other.setAttribute("aria-selected", other === tab);
+                    $(other.dataset.tab).hidden = other !== tab;
+                }
+                say("");
+                show([]);
+                ctx.clearRect(0, 0, view.width, view.height);
+            };
+        }
+
+        // Tab shown when the page opens: "image", "video" or "live"
+        document.querySelector('[data-tab="live"]').click();
+    </script>
+</body>
+
+</html>

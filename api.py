@@ -4,6 +4,7 @@ from threading import Lock
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 import cv2
 import numpy as np
@@ -15,7 +16,7 @@ import tempfile
 
 MODEL_PATH = Path(__file__).parent / "best.pt"
 MAX_VIDEO_BYTES = 100 * 1024 * 1024
-MAX_BYTES = 10 * 1024 * 1024  # 10 MB upload limit
+MAX_BYTES = 10 * 1024 * 1024  
 DEVICE = 0 if torch.cuda.is_available() else "cpu"
 
 # Loaded once at startup, not on every request
@@ -183,3 +184,7 @@ async def track_socket(ws: WebSocket):
             await ws.send_json(await run_in_threadpool(run_tracking, tracker,counter,  data))
     except WebSocketDisconnect:
         pass
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(Path(__file__).parent / "frontend" / "index.html")
